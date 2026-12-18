@@ -34,6 +34,11 @@ h1 small{font-size:18px;color:var(--deco);margin-left:6px}
 .nav svg{width:22px;height:22px}
 .nav .on{background:var(--acc);color:var(--on);border-color:var(--acc)}
 .status{font-size:13px;color:var(--mute);min-height:20px;padding:0 6px}
+.acct{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:6px 0 4px;padding:10px 12px;background:var(--card);border:1.5px solid var(--line);border-radius:var(--r);font-size:14px}
+.acct[hidden]{display:none}
+.acct p{margin:0;flex:1 1 200px}
+.acct button{padding:8px 14px;border-radius:calc(var(--r) * .66);font-weight:700;min-height:40px;background:var(--acc);color:var(--on)}
+.acct button.out{background:var(--soft);color:var(--ink)}
 .skins{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:8px;margin:6px 0 10px}
 .skins[hidden]{display:none}
 .skins button{text-align:start;padding:12px;border-radius:16px;border:2px solid transparent;color:#222;min-height:44px}
@@ -148,6 +153,7 @@ form.add button,.newcat button{padding:10px 18px;border-radius:calc(var(--r) * .
   </header>
   <div class="skins" id="skins" hidden></div>
   <div class="status" id="status">불러오는 중…</div>
+  <div class="acct" id="acct" hidden></div>
   <div class="lace"></div>
   <div class="board">
     <div class="week"><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span><span>일</span></div>
@@ -437,28 +443,89 @@ async function firstFill(user){
   if(cats[META].skin!==skin)applySkin(cats[META].skin,false);else render();
   for(const[c,o]of Object.entries(src))for(const v of Object.values(o)){if(!db)return;await put(c,v)}
 }
+// Connect a database (claude.ai's or Firebase's; same shape) and keep the screen in step with it.
+function connect(d,prefix,user,okMsg){
+  db=d;P=prefix;
+  const timer=setTimeout(()=>status('서버 응답이 늦어요. 잠시 후 다시 열어 주세요.'),10000);
+  const fail=()=>{clearTimeout(timer);goLocal()};
+  let filled=false,ready=false,lastI=null,lastR=null;
+  unsubs.push(db.collection(P+'cats').onSnapshot(s=>{
+    clearTimeout(timer);
+    if(!s.docs.length){
+      if(s.metadata?.fromCache||filled)return;
+      filled=true;firstFill(user);return;
+    }
+    ready=true;cats=all(s);if(lastI)items=all(lastI);if(lastR)routines=all(lastR);
+    const sk=cats[META]?.skin;
+    if(sk&&sk!==skin&&SHAPES[sk])applySkin(sk,false);else render();
+    status(okMsg);
+  },fail));
+  unsubs.push(db.collection(P+'routines').onSnapshot(s=>{lastR=s;if(ready){routines=all(s);render()}},fail));
+  unsubs.push(db.collection(P+'items').onSnapshot(s=>{lastI=s;if(ready){items=all(s);render()}},fail));
+}
+function disconnect(){
+  unsubs.forEach(f=>{try{typeof f==='function'&&f()}catch(e){}});unsubs=[];db=null;P='';
+  cats={};items={};routines={};if(!lsLoad())seed();render();status(LOCAL_MSG);
+}
+
+// ---- Firebase (only on the GitHub Pages site; claude.ai keeps using its own storage) ----
+const FB_CONFIG={
+  apiKey:"AIzaSyBAIG-TwGNDFI-TMwggwUtThxeFTnVTDlw",
+  authDomain:"todocalender-5f33d.firebaseapp.com",
+  projectId:"todocalender-5f33d",
+  storageBucket:"todocalender-5f33d.firebasestorage.app",
+  messagingSenderId:"21008049591",
+  appId:"1:21008049591:web:1e3f74d2f71bca628b7432"
+};
+const FB_MODE=/\.github\.io$/.test(location.hostname)||/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const FBV='https://www.gstatic.com/firebasejs/10.12.2/';
+async function startFirebase(){
+  const acct=$('acct');acct.hidden=false;
+  acct.innerHTML='<p>연동 준비 중…</p>';
+  let A,F;
+  try{
+    const[{initializeApp},a,f]=await Promise.all([import(FBV+'firebase-app.js'),import(FBV+'firebase-auth.js'),import(FBV+'firebase-firestore.js')]);
+    A=a;F=f;
+  }catch(e){acct.innerHTML='<p>연동 기능을 불러오지 못했어요. 인터넷 연결을 확인해 주세요. 지금은 이 브라우저에 저장돼요.</p>';return}
+  const app=(await import(FBV+'firebase-app.js')).initializeApp(FB_CONFIG);
+  const auth=A.getAuth(app),fs=F.getFirestore(app);
+  const fdb={
+    collection:p=>({onSnapshot:(cb,err)=>F.onSnapshot(F.collection(fs,p),cb,err),get:()=>F.getDocs(F.collection(fs,p))}),
+    doc:p=>({set:v=>F.setDoc(F.doc(fs,p),v),delete:()=>F.deleteDoc(F.doc(fs,p))})
+  };
+  const notOwner={isOwner:async()=>false};
+  const signedOut=()=>{
+    acct.innerHTML='<p>구글로 로그인하면 휴대폰·노트북 어디서든 같은 목록을 볼 수 있어요.</p><button id="login">Google로 로그인</button>';
+  };
+  acct.addEventListener('click',async e=>{
+    const b=e.target.closest('button');if(!b)return;
+    if(b.id==='login'){
+      const pv=new A.GoogleAuthProvider();
+      try{await A.signInWithPopup(auth,pv)}
+      catch(err){
+        if(/popup-blocked|operation-not-supported/.test(err.code||''))A.signInWithRedirect(auth,pv);
+        else if(!/popup-closed|cancelled-popup/.test(err.code||''))status('로그인 실패: '+(err.code||err.message));
+      }
+    }
+    if(b.id==='logout'){await A.signOut(auth)}
+  });
+  A.getRedirectResult(auth).catch(()=>{});
+  A.onAuthStateChanged(auth,u=>{
+    if(db)disconnect();
+    if(!u){signedOut();return}
+    acct.innerHTML='<p></p><button id="logout" class="out">로그아웃</button>';
+    acct.querySelector('p').textContent=(u.displayName||u.email||'내 계정')+' 계정으로 연동 중';
+    connect(fdb,'users/'+u.uid+'/',notOwner,'저장됨 · 구글 계정으로 모든 기기에서 같은 목록');
+  });
+}
+
 (async()=>{
+  if(FB_MODE){startFirebase();return}
   try{
     const d=await window.claude?.use?.('db'),u=await window.claude?.use?.('user');
     if(!d||!u)return;
     const me=await u.id().catch(()=>null);if(!me)return;
-    db=d;P='data/users/'+me+'/lists/';
-    const timer=setTimeout(()=>status('서버 응답이 늦어요. 잠시 후 다시 열어 주세요.'),10000);
-    const fail=()=>{clearTimeout(timer);goLocal()};
-    let filled=false,ready=false,lastI=null,lastR=null;
-    unsubs.push(db.collection(P+'cats').onSnapshot(s=>{
-      clearTimeout(timer);
-      if(!s.docs.length){
-        if(s.metadata?.fromCache||filled)return;
-        filled=true;firstFill(u);return;
-      }
-      ready=true;cats=all(s);if(lastI)items=all(lastI);if(lastR)routines=all(lastR);
-      const sk=cats[META]?.skin;
-      if(sk&&sk!==skin&&SHAPES[sk])applySkin(sk,false);else render();
-      status('저장됨 · 내 계정에만 보이고, 어느 기기에서 열어도 같은 목록');
-    },fail));
-    unsubs.push(db.collection(P+'routines').onSnapshot(s=>{lastR=s;if(ready){routines=all(s);render()}},fail));
-    unsubs.push(db.collection(P+'items').onSnapshot(s=>{lastI=s;if(ready){items=all(s);render()}},fail));
+    connect(d,'data/users/'+me+'/lists/',u,'저장됨 · 내 계정에만 보이고, 어느 기기에서 열어도 같은 목록');
   }catch(e){goLocal()}
 })();
 }
