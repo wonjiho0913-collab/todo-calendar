@@ -107,7 +107,14 @@ body.st .board,body.st .lace,body.st .seltitle,body.st #cats,body.st #sched{disp
 .item{display:flex;align-items:center;gap:10px;padding:8px 2px 0 6px}
 .item .chk{flex:none;width:30px;height:30px;padding:0}
 .item .chk svg{width:100%;height:100%}
-.item .txt{flex:1;font-size:16px;overflow-wrap:anywhere}
+.item .txt{flex:1;font-size:16px;overflow-wrap:anywhere;text-align:start;padding:6px 0;min-height:36px;cursor:text}
+.item .txt:hover{color:var(--acc)}
+form.iedit{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 2px 0 6px;padding:12px;border-radius:16px;background:var(--soft)}
+form.iedit input[type=date]{font:inherit;font-size:16px;padding:9px 10px;border-radius:calc(var(--r) * .66);border:1.5px solid var(--line);background:var(--bg);color:var(--ink);min-height:44px}
+form.iedit .hint{width:100%;margin:0;font-size:13px;color:var(--mute)}
+form.iedit .row{display:flex;gap:8px;width:100%;justify-content:flex-end}
+form.iedit button{padding:8px 16px;border-radius:14px;font-weight:700;min-height:40px}
+form.iedit .save{background:var(--acc);color:var(--on)}form.iedit .cancel{background:var(--card)}
 .item.done .txt{color:var(--mute);text-decoration:line-through}
 .item time{font-size:13px;color:var(--mute);flex:none}
 .item .x{flex:none;width:36px;height:36px;color:var(--mute);font-size:20px;border-radius:50%}
@@ -237,7 +244,7 @@ body.sm .board,body.sm .lace,body.sm .seltitle,body.sm #cats,body.sm #routines,b
     </div>
   </form>
     <div class="sblock"><h3>저장 상태</h3><p id="saveinfo">확인 중…</p></div>
-    <div class="sblock"><h3>사용법</h3><p class="note">날짜를 누르고 카테고리의 + 로 할 일을 추가하세요. ‘캘린더에 표시’를 켠 카테고리는 캘린더 칸 안에 바로 보이고, ‘시간 선택’을 켜면 몇 시 몇 분(10분 단위)을 고를 수 있어요. 카테고리의 연필 버튼으로 나중에 바꿀 수도 있어요. 항목을 추가할 때 반복 요일을 고르면 루틴이 되어 그 요일마다 자동으로 나타나요. 위쪽 달력 버튼을 누르면 캘린더 일정만 크게 볼 수 있어요.</p></div>
+    <div class="sblock"><h3>사용법</h3><p class="note">날짜를 누르고 카테고리의 + 로 할 일을 추가하세요. ‘캘린더에 표시’를 켠 카테고리는 캘린더 칸 안에 바로 보이고, ‘시간 선택’을 켜면 몇 시 몇 분(10분 단위)을 고를 수 있어요. 카테고리의 연필 버튼으로 나중에 바꿀 수도 있어요. 할 일 글자를 누르면 내용·시간·날짜를 고칠 수 있어요. 항목을 추가할 때 반복 요일을 고르면 루틴이 되어 그 요일마다 자동으로 나타나요. 위쪽 달력 버튼을 누르면 캘린더 일정만 크게 볼 수 있어요.</p></div>
   </section>
 </div>
 <script>
@@ -293,7 +300,7 @@ let now=new Date();
 let view=new Date(now.getFullYear(),now.getMonth(),1);
 let sel=key(now);
 let items={},cats={},routines={};
-let db=null,adding=null,asking=null,editing=null,askR=null,smode=false,rOpen=true;
+let db=null,adding=null,asking=null,editing=null,itEd=null,askR=null,smode=false,rOpen=true;
 try{rOpen=localStorage.getItem('todo-cal-ropen')!=='0'}catch(e){}
 
 // ---- storage: artifact db when available, else this browser ----
@@ -390,6 +397,16 @@ function renderCal(){
 
 const check=(done,color)=>`<svg viewBox="0 0 100 100">${done?S(color)+TICK:S('var(--shape)')}</svg>`;
 
+// inline editor for one to-do (or a routine, which changes every day it repeats)
+function itemForm(i,c){
+  const pick=(opts,v)=>v?opts.replace(`value="${v}"`,`value="${v}" selected`):opts;
+  const[h,m]=(i.time||'').split(':');const m10=m?pad(Math.floor(+m/10)*10):'';
+  return `<form class="iedit" data-id="${i.id}">
+    <input type="text" id="itext" value="${esc(i.text)}" maxlength="80" aria-label="할 일 내용" autocomplete="off">
+    ${isTimed(c)||i.time?`<span class="tm"><select id="ith" aria-label="시"><option value="">시간 없음</option>${pick(HOURS,h)}</select><select id="itm" aria-label="분">${pick(MINS,m10)}</select></span>`:''}
+    ${i.rid?'<p class="hint">루틴이라서 바꾸면 반복되는 모든 날에 함께 바뀌어요.</p>':`<input type="date" id="idate" value="${i.date}" aria-label="날짜">`}
+    <div class="row"><button type="button" class="cancel" data-act="itno">취소</button><button type="submit" class="save">저장</button></div></form>`;
+}
 function renderList(){
   const [y,m,d]=sel.split('-').map(Number);
   const wd='일월화수목금토'[new Date(y,m-1,d).getDay()];
@@ -399,9 +416,9 @@ function renderList(){
   $('cats').innerHTML=cl.length?cl.map(c=>{
     const color=col(c.color);
     const its=list.filter(i=>i.cat===c.id).sort((a,b)=>isTimed(c)?(a.time||'99').localeCompare(b.time||'99'):(a.t||0)-(b.t||0));
-    const rows=its.map(i=>`<div class="item${i.done?' done':''}">
+    const rows=its.map(i=>itEd===i.id?itemForm(i,c):`<div class="item${i.done?' done':''}">
         <button class="chk" data-act="toggle" data-id="${i.id}" aria-label="${i.done?'완료 취소':'완료'}">${check(i.done,color)}</button>
-        <span class="txt">${esc(i.text)}</span>${i.rid?`<svg class="rt" viewBox="0 0 24 24" aria-label="루틴">${REP.slice(REP.indexOf('>')+1)}`:''}${i.time?`<time>${esc(fmtT(i.time))}</time>`:''}
+        <button class="txt" data-act="itedit" data-id="${i.id}" aria-label="${esc(i.text)} 수정">${esc(i.text)}</button>${i.rid?`<svg class="rt" viewBox="0 0 24 24" aria-label="루틴">${REP.slice(REP.indexOf('>')+1)}`:''}${i.time?`<time>${esc(fmtT(i.time))}</time>`:''}
         <button class="x" data-act="del" data-id="${i.id}" aria-label="${i.rid?'이 날만 빼기':'삭제'}" title="${i.rid?'이 날만 빼기':'삭제'}">×</button></div>`).join('');
     const form=adding===c.id?`<form class="add" data-cat="${c.id}">
         <input type="text" id="addtext" placeholder="${onCal(c)?'일정 입력':'할 일 입력'}" maxlength="80" autocomplete="off">
@@ -412,7 +429,7 @@ function renderList(){
         <button class="plus" data-act="add" data-cat="${c.id}" aria-label="${esc(c.name)}에 추가">+</button></div>${rows}${form}</div>`;
   }).join(''):'<p class="empty">카테고리가 없어요. 오른쪽 위 설정에서 새 카테고리를 만들어 주세요.</p>';
   renderCatAdmin();renderRoutines();
-  if(editing)$('ename')?.focus();else if(adding)$('addtext')?.focus();
+  if(editing)$('ename')?.focus();else if(itEd)$('itext')?.focus();else if(adding)$('addtext')?.focus();
 }
 function renderCatAdmin(){
   const cl=catList();
@@ -492,7 +509,7 @@ $('sched').addEventListener('click',e=>{
   if(e.target.closest('#goday')){setSmode(false);document.querySelector('.seltitle').scrollIntoView();return}
   const c=e.target.closest('.scell[data-k]');if(!c)return;sel=c.dataset.k;render();
 });
-$('grid').addEventListener('click',e=>{const b=e.target.closest('.day');if(!b)return;sel=b.dataset.k;adding=null;asking=null;render()});
+$('grid').addEventListener('click',e=>{const b=e.target.closest('.day');if(!b)return;sel=b.dataset.k;adding=null;asking=null;itEd=null;render()});
 $('prev').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()-1,1);renderCal();renderSched()};
 $('next').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()+1,1);renderCal();renderSched()};
 $('today').onclick=()=>{const t=new Date();view=new Date(t.getFullYear(),t.getMonth(),1);sel=key(t);render()};
@@ -500,7 +517,9 @@ $('today').onclick=()=>{const t=new Date();view=new Date(t.getFullYear(),t.getMo
 const catClick=e=>{
   const b=e.target.closest('button[data-act]');if(!b)return;
   const act=b.dataset.act,cid=b.dataset.cat;
-  if(act==='add'){adding=adding===cid?null:cid;asking=null;editing=null;renderList();return}
+  if(act==='add'){adding=adding===cid?null:cid;asking=null;editing=null;itEd=null;renderList();return}
+  if(act==='itedit'){itEd=b.dataset.id;adding=null;renderList();return}
+  if(act==='itno'){itEd=null;renderList();return}
   if(act==='catedit'){editing=editing===cid?null:cid;adding=null;asking=null;renderList();return}
   if(act==='editno'){editing=null;renderList();return}
   if(act==='catdel'){asking=asking===cid?null:cid;adding=null;editing=null;renderList();return}
@@ -526,6 +545,19 @@ const catClick=e=>{
 const catSubmit=e=>{
   e.preventDefault();
   const f=e.target;
+  if(f.classList.contains('iedit')){
+    const id=f.dataset.id,text=$('itext').value.trim();if(!text)return;
+    const hh=$('ith')?.value,time=hh?hh+':'+$('itm').value:'';
+    itEd=null;
+    if(id.startsWith('r|')){
+      const r=routines[id.split('|')[1]];if(!r)return;
+      r.text=text;if(time)r.time=time;else delete r.time;render();put('routines',r);return;
+    }
+    const it=items[id];if(!it)return;
+    it.text=text;if(time)it.time=time;else if($('ith'))delete it.time;
+    const nd=$('idate')?.value;if(nd&&nd!==it.date){it.date=nd;status(`${md(nd)}로 옮겼어요`,'toast')}
+    render();put('items',it);return;
+  }
   if(f.classList.contains('edit')){
     const c=cats[f.dataset.cat],name=$('ename').value.trim();if(!c||!name)return;
     Object.assign(c,{name,color:$('ecolor').value,cal:$('ecal').checked,timed:$('etimed').checked});
